@@ -5,54 +5,55 @@
 
 #include <IO/IO.hpp>
 #include <IO/Logger.hpp>
+#include <parallelization/ParallelContext.hpp>
+#include <trees/PLLRootedTree.hpp>
 
-bool isParent(corax_rnode_t *parent, corax_rnode_t *child) {
-  while (child) {
-    if (parent == child) {
-      return true;
-    }
-    child = child->parent;
-  }
-  return false;
+std::ostream &operator<<(std::ostream &os, const Highway &h) {
+  os << "(" << h.src->label << " -> " << h.dest->label << ")";
+  return os;
 }
 
-bool readTaxa(
-    std::stringstream &iss, std::vector<Highway> &highways,
-    const std::unordered_map<std::string, corax_rnode_t *> &labelToNode) {
-  std::string source, target, rate_s;
-  std::vector<corax_rnode_t *> source_nodes;
-  std::vector<corax_rnode_t *> target_nodes;
+static bool
+readTaxa(std::istringstream &iss, std::vector<Highway> &highways,
+         PLLRootedTree &speciesTree,
+         const std::unordered_map<std::string, corax_rnode_t *> &labelToNode) {
   double rate = 0.01;
-
-  if (!std::getline(iss, source, ',') || !std::getline(iss, target, ',')) {
+  std::string srcLabel, destLabel;
+  if (!std::getline(iss, srcLabel, ',') || !std::getline(iss, destLabel, ',')) {
+    Logger::info << "Error: cannot read highway src and dest species"
+                 << std::endl;
     return false;
   }
-  auto parse_node = [&](std::string &str, std::vector<corax_rnode_t *> &nodes) {
-    IO::removeSpaces(str);
+  if (!(iss >> std::ws).eof() &&
+      (!(iss >> rate >> std::ws) || rate < 0.0 || !iss.eof())) {
+    Logger::info << "Error: cannot read highway rate or it is negative"
+                 << std::endl;
+    return false;
+  }
+  auto parseLabel = [&](const std::string &str,
+                        std::vector<corax_rnode_t *> &nodes) {
     if (str == "*") {
-      for (auto it : labelToNode) {
-        nodes.push_back(it.second);
+      for (const auto &p : labelToNode) {
+        nodes.push_back(p.second);
       }
     } else {
-      auto node = labelToNode.find(str);
-      if (node == labelToNode.end()) {
+      auto it = labelToNode.find(str);
+      if (it == labelToNode.end() || !speciesTree.isFixedClade(it->second)) {
+        Logger::info << "Error: label " << str << " does not correspond to "
+                     << "any fixed species clade" << std::endl;
         return false;
       }
-      nodes.push_back(node->second);
+      nodes.push_back(it->second);
     }
     return true;
   };
-  if (!parse_node(source, source_nodes) || !parse_node(target, target_nodes))
+  std::vector<corax_rnode_t *> froms, tos;
+  if (!parseLabel(srcLabel, froms) || !parseLabel(destLabel, tos)) {
     return false;
-  if (std::getline(iss, rate_s, '\n')) {
-    try {
-      rate = std::stod(rate_s);
-    } catch (std::exception &err) {
-    }
   }
-  for (auto from : source_nodes) {
-    for (auto to : target_nodes) {
-      if (!isParent(to, from)) {
+  for (auto from : froms) {
+    for (auto to : tos) {
+      if (!speciesTree.isAncestorOf(to->node_index, from->node_index)) {
         highways.push_back(Highway(from, to, rate));
       }
     }
@@ -66,8 +67,13 @@ HighwayCandidateParser::parse(const std::string &candidateFile,
   std::vector<Highway> candidates;
   auto labelToNode = speciesTree.getLabelToNode(false);
   std::ifstream is(candidateFile);
+  if (!is || is.peek() == std::ifstream::traits_type::eof()) {
+    Logger::error << "Error: cannot open highways file " << candidateFile
+                  << std::endl;
+    ParallelContext::abort(1);
+  }
   std::string line;
-  size_t lineNumber = 0;
+  unsigned int lineNumber = 0;
   while (std::getline(is, line)) {
     lineNumber++;
     if (IO::isBlanck(line)) {
@@ -77,12 +83,13 @@ HighwayCandidateParser::parse(const std::string &candidateFile,
     if (line[0] == '#') {
       continue;
     }
-    std::stringstream iss(line);
-    if (!readTaxa(iss, candidates, labelToNode)) {
+    std::istringstream iss(line);
+    if (!readTaxa(iss, candidates, speciesTree, labelToNode)) {
       Logger::info << "Failed to parse line " << lineNumber
-                   << " of highways file " << candidateFile
-                   << "! Continuing with next line" << std::endl;
+                   << " of the highways file " << candidateFile
+                   << "! Continuing with the next line" << std::endl;
     }
   }
+  is.close();
   return candidates;
 }
