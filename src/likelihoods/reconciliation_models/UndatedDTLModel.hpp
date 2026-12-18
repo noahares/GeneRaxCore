@@ -250,20 +250,17 @@ void UndatedDTLModel<REAL>::recomputeSpeciesProbabilities() {
 template <class REAL>
 void UndatedDTLModel<REAL>::updateCLV(corax_unode_t *geneNode) {
   auto gid = geneNode->node_index;
-  auto lca = this->_geneToSpeciesLCA[gid];
+  auto lca = this->_geneToSpeciesLCA[gid]->node_index;
   auto &clv = _dtlclvs[gid];
   auto &uq = clv._uq;
   auto &correctionSum = clv._correctionSum;
-
-  auto &parentsCache = this->_speciesTree.getParentsCache(lca);
-
   auto N = static_cast<double>(this->_allSpeciesNodes.size());
   std::fill(uq.begin(), uq.end(), REAL());
   std::fill(correctionSum.begin(), correctionSum.end(), REAL());
   REAL sum = REAL();
   for (auto speciesNode : getSpeciesNodesToUpdateSafe()) {
     auto e = speciesNode->node_index;
-    if (parentsCache[e]) {
+    if (this->_speciesTree.isLineage(lca, e)) {
       // if (ancestorsLeft[e] || ancestorsRight[e]) {
       computeProbability(geneNode, speciesNode, uq[e]);
     }

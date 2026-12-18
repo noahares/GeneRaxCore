@@ -180,31 +180,24 @@ public:
   static void setSon(corax_rnode_t *parent, corax_rnode_t *newSon, bool left);
 
   /**
-   * Get lowest common ancestor
-   * First call is O(n^2), and all next calls O(1)
+   *  Should be called every time after changing the tree.
+   *  Update internal node labels and _lcaCache if it already exists
    */
-  corax_rnode_t *getLCA(corax_rnode_t *n1, corax_rnode_t *n2);
-  corax_rnode_t *getLCA(unsigned int nodeIndex1, unsigned int nodeIndex2);
-
-  /**
-   * Return true if n1 is an ancestor of n2
-   * First call is O(n^2), and all next calls O(1)
-   */
-  bool isAncestorOf(unsigned int nodeIndex1, unsigned int nodeIndex2);
-
-  /**
-   * Return true if either one of n1 or n2 is parent of another
-   * First call is O(n^2), and all next calls O(1)
-   */
-  bool areParents(corax_rnode_t *n1, corax_rnode_t *n2);
-
   void onSpeciesTreeChange(
       const std::unordered_set<corax_rnode_t *> *nodesToInvalidate);
 
-  std::vector<bool> &getParentsCache(corax_rnode_t *n1);
-  std::vector<bool> &getAncestorssCache(corax_rnode_t *n1);
-
-  void buildLCACache();
+  /**
+   *  The following functions depend on _lcaCache and build it if
+   *  it does not exist yet.
+   *  The first call is O(n^2), all next calls are O(1)
+   */
+  // Return the last common ancestor of n1 and n2
+  corax_rnode_t *getLCA(corax_rnode_t *n1, corax_rnode_t *n2);
+  corax_rnode_t *getLCA(unsigned int nodeIndex1, unsigned int nodeIndex2);
+  // Return true if n1 is an ancestor of n2
+  bool isAncestorOf(unsigned int nodeIndex1, unsigned int nodeIndex2);
+  // Return true if one of n1 or n2 is an ancestor of another
+  bool isLineage(unsigned int nodeIndex1, unsigned int nodeIndex2);
 
   /**
    *  Compute and return a mapping between labels and
@@ -245,18 +238,17 @@ private:
   std::unique_ptr<corax_rtree_t, void (*)(corax_rtree_t *)> _tree;
 
   struct LCACache {
-    // vectors are indexed with rnodes indices
-    // lcas[n1][n2] == lca(n1, n2) in the tree
-    // parents[n1][n2] is true if n2 is an ancestor
-    //   of n1 or n1 an ancestor of n2
-    // ancestors[n1][n2] is true if n2 is ancestor of n1
+    // the vectors are indexed with rnode indices:
+    // - lcas[n1][n2] == LCA rnode of n1 and n2 in the tree
+    // - ancestors[n1][n2] == true if n2 is an ancestor of n1
     std::vector<std::vector<corax_rnode_t *>> lcas;
-    std::vector<std::vector<bool>> parents;
     std::vector<std::vector<bool>> ancestors;
   };
   std::unique_ptr<LCACache> _lcaCache;
 
   std::vector<std::string> _speciesToFixedCladeLabel;
+
+  void buildLCACache();
 
   static corax_rtree_t *
   buildRandomTree(const std::unordered_set<std::string> &leafLabels);

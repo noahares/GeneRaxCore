@@ -506,19 +506,14 @@ std::vector<corax_rnode_t *> PLLRootedTree::getPostOrderNodes() const {
 
 void PLLRootedTree::onSpeciesTreeChange(
     const std::unordered_set<corax_rnode_t *> *nodesToInvalidate) {
-  ensureUniqueLabels(nodesToInvalidate);
-  if (_lcaCache) {
+  ensureUniqueLabels(nodesToInvalidate); // update inner node labels
+  if (_lcaCache) { // update LCA cache if it already exists
     buildLCACache();
   }
 }
 
 corax_rnode_t *PLLRootedTree::getLCA(corax_rnode_t *n1, corax_rnode_t *n2) {
-  if (!n1) {
-    return n2;
-  }
-  if (!n2) {
-    return n1;
-  }
+  assert(n1 && n2);
   return getLCA(n1->node_index, n2->node_index);
 }
 
@@ -538,96 +533,76 @@ bool PLLRootedTree::isAncestorOf(unsigned int nodeIndex1,
   return _lcaCache->ancestors[nodeIndex2][nodeIndex1];
 }
 
-bool PLLRootedTree::areParents(corax_rnode_t *n1, corax_rnode_t *n2) {
+bool PLLRootedTree::isLineage(unsigned int nodeIndex1,
+                              unsigned int nodeIndex2) {
   if (!_lcaCache) {
     buildLCACache();
   }
-  return _lcaCache->parents[n1->node_index][n2->node_index];
-}
-
-std::vector<bool> &PLLRootedTree::getParentsCache(corax_rnode_t *n1) {
-  if (!_lcaCache) {
-    buildLCACache();
-  }
-  return _lcaCache->parents[n1->node_index];
-}
-
-std::vector<bool> &PLLRootedTree::getAncestorssCache(corax_rnode_t *n1) {
-  if (!_lcaCache) {
-    buildLCACache();
-  }
-  return _lcaCache->ancestors[n1->node_index];
+  return _lcaCache->ancestors[nodeIndex1][nodeIndex2] ||
+         _lcaCache->ancestors[nodeIndex2][nodeIndex1];
 }
 
 static void fillWithChildren(corax_rnode_t *n1, corax_rnode_t *n2,
-                             std::vector<corax_rnode_t *> &n1lcas) {
+                             std::vector<corax_rnode_t *> &n1Lcas) {
   if (!n2) {
-    return;
+    return; // recursion end
   }
-  n1lcas[n2->node_index] = n1;
-  fillWithChildren(n1, n2->left, n1lcas);
-  fillWithChildren(n1, n2->right, n1lcas);
+  n1Lcas[n2->node_index] = n1;
+  fillWithChildren(n1, n2->left, n1Lcas);
+  fillWithChildren(n1, n2->right, n1Lcas);
 }
 
 /**
- * Recursion that starts with n2 == root and lca == root
- * traverse all nodes from the root to the leaves with n2
- * to fill n1 LCAs
+ *  The recursion starts with n2 == root and lca == root.
+ *  Traverse all nodes from the root to the leaves with n2
+ *  to fill n1 LCAs
  */
-static void findn1LCAs(corax_rnode_t *n1, corax_rnode_t *n2, corax_rnode_t *lca,
-                       const std::unordered_set<corax_rnode_t *> &n1Ancestors,
-                       std::vector<corax_rnode_t *> &n1lcas) {
+static void findNodeLCAsRec(corax_rnode_t *n1, corax_rnode_t *n2,
+                            corax_rnode_t *lca,
+                            const std::vector<bool> &n1Ancestors,
+                            std::vector<corax_rnode_t *> &n1Lcas) {
   if (!n2) {
-    // end of the recursion
-    return;
+    return; // recursion end
   }
   if (n1 == n2) {
-    // edge case: from now, the lca of n1 and all children of n2
-    // is n1.
-    fillWithChildren(n1, n2, n1lcas);
-  } else {
-    if (n1Ancestors.find(n2) != n1Ancestors.end()) {
-      // n2 is an ancestor of n1, and thus the new lca
-      // in the recursion
-      lca = n2;
-    }
-    n1lcas[n2->node_index] = lca;
-    findn1LCAs(n1, n2->left, lca, n1Ancestors, n1lcas);
-    findn1LCAs(n1, n2->right, lca, n1Ancestors, n1lcas);
+    // n1 is the lca of n1 and all children of n2
+    fillWithChildren(n1, n2, n1Lcas);
+    return; // recursion end
   }
+  if (n1Ancestors[n2->node_index]) {
+    // n2 is an ancestor of n1 and thus is the new lca in the recursion
+    lca = n2;
+  }
+  n1Lcas[n2->node_index] = lca;
+  findNodeLCAsRec(n1, n2->left, lca, n1Ancestors, n1Lcas);
+  findNodeLCAsRec(n1, n2->right, lca, n1Ancestors, n1Lcas);
 }
 
-static void findLCAs(corax_rnode_t *n1, std::vector<corax_rnode_t *> &n1lcas) {
-  std::unordered_set<corax_rnode_t *> n1Ancestors;
-  auto it = n1;
-  auto root = n1;
-  while (it) {
-    n1Ancestors.insert(it);
-    root = it;
-    it = it->parent;
+static void findNodeAncestors(corax_rnode_t *n1,
+                              std::vector<corax_rnode_t *> &n1Lcas,
+                              std::vector<bool> &n1Ancestors) {
+  // from n1, ascend to the root to fill n1 ancestors
+  auto n2 = n1;
+  auto root = n2;
+  while (n2) {
+    n1Ancestors[n2->node_index] = true;
+    root = n2;
+    n2 = n2->parent;
   }
-  findn1LCAs(n1, root, root, n1Ancestors, n1lcas);
+  // from the root, descend to all the leaves to fill n1 LCAs
+  findNodeLCAsRec(n1, root, root, n1Ancestors, n1Lcas);
 }
 
 void PLLRootedTree::buildLCACache() {
-  auto N = getNodeNumber();
+  // reinit the cache
   _lcaCache = std::make_unique<LCACache>();
-  std::vector<corax_rnode_t *> nulls(N, nullptr);
-  _lcaCache->lcas = std::vector<std::vector<corax_rnode_t *>>(N, nulls);
-  std::vector<bool> falses(N, false);
-  _lcaCache->parents = std::vector<std::vector<bool>>(N, falses);
-  _lcaCache->ancestors = std::vector<std::vector<bool>>(N, falses);
+  // fill lcas and ancestors
+  auto N = getNodeNumber();
+  _lcaCache->lcas.resize(N, std::vector<corax_rnode_t *>(N, nullptr));
+  _lcaCache->ancestors.resize(N, std::vector<bool>(N, false));
   for (auto n : getNodes()) {
-    findLCAs(n, _lcaCache->lcas[n->node_index]);
-  }
-  for (auto n1 : getNodes()) {
-    auto n2 = n1;
-    while (n2) {
-      _lcaCache->parents[n1->node_index][n2->node_index] = true;
-      _lcaCache->parents[n2->node_index][n1->node_index] = true;
-      _lcaCache->ancestors[n1->node_index][n2->node_index] = true;
-      n2 = n2->parent;
-    }
+    findNodeAncestors(n, _lcaCache->lcas[n->node_index],
+                      _lcaCache->ancestors[n->node_index]);
   }
 }
 

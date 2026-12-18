@@ -114,10 +114,9 @@ void ParsimonyDModel::computeProbability(corax_unode_t *geneNode,
     return;
   }
   // D event
-  auto leftLCA = this->_geneToSpeciesLCA[v];
-  auto rightLCA = this->_geneToSpeciesLCA[w];
-  auto &parentsCache = this->_speciesTree.getParentsCache(rightLCA);
-  if (parentsCache[leftLCA->node_index]) {
+  auto leftLCA = this->_geneToSpeciesLCA[v]->node_index;
+  auto rightLCA = this->_geneToSpeciesLCA[w]->node_index;
+  if (this->_speciesTree.isLineage(leftLCA, rightLCA)) {
     proba += _costD;
   }
   // else: SL or S event

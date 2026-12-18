@@ -1,6 +1,8 @@
 #include "RootedSpeciesSplitScore.hpp"
-#include <IO/Logger.hpp>
-#include <ccp/RootedSpeciesSplitScore.hpp>
+
+#include <algorithm>
+#include <cassert>
+
 #include <parallelization/ParallelContext.hpp>
 
 static const SPID INVALID_SPID = static_cast<unsigned int>(-1);
@@ -16,7 +18,6 @@ RootedSpeciesSplitScore::RootedSpeciesSplitScore(PLLRootedTree &speciesTree,
 
 void RootedSpeciesSplitScore::updateSpeciesTree(PLLRootedTree &speciesTree) {
   _speciesTree = &speciesTree;
-  _speciesTree->buildLCACache();
   // map internal branches to branch ids
   SPID maxSpid = 0;
   for (auto node : _speciesTree->getLeaves()) {
@@ -34,8 +35,8 @@ void RootedSpeciesSplitScore::updateSpeciesTree(PLLRootedTree &speciesTree) {
 }
 
 corax_rnode_t *RootedSpeciesSplitScore::getLCA(unsigned int cid) {
-  const auto &clade = _splits.getClade(cid);
   corax_rnode_t *lca = nullptr;
+  const auto &clade = _splits.getClade(cid);
   for (unsigned int spid = 0; spid < clade.size(); ++spid) {
     if (clade[spid]) {
       if (lca == nullptr) {
@@ -45,6 +46,7 @@ corax_rnode_t *RootedSpeciesSplitScore::getLCA(unsigned int cid) {
       }
     }
   }
+  assert(lca);
   return lca;
 }
 
@@ -59,11 +61,11 @@ double RootedSpeciesSplitScore::getScore() {
     auto cid1 = counts[i].first.first;
     auto cid2 = counts[i].first.second;
     auto count = counts[i].second;
-    auto lca1 = getLCA(cid1);
-    auto lca2 = getLCA(cid2);
-    auto lca = _speciesTree->getLCA(lca1, lca2);
-    auto lcaSpid = _nodeIndexToSpid[lca->node_index];
-    if (_speciesTree->areParents(lca1, lca2)) {
+    auto lca1 = getLCA(cid1)->node_index;
+    auto lca2 = getLCA(cid2)->node_index;
+    auto lca = _speciesTree->getLCA(lca1, lca2)->node_index;
+    auto lcaSpid = _nodeIndexToSpid[lca];
+    if (_speciesTree->isLineage(lca1, lca2)) {
       // MISMATCH
       denominator[lcaSpid] += count;
     } else {
