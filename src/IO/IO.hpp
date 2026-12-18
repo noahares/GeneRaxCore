@@ -4,7 +4,7 @@
 
 namespace IO {
 
-bool isBlanck(const std::string &s);
+bool isBlanck(const std::string &str);
 void removeSpaces(std::string &str);
 
 } // namespace IO

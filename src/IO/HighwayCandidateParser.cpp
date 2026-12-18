@@ -24,8 +24,7 @@ readTaxa(std::istringstream &iss, std::vector<Highway> &highways,
                  << std::endl;
     return false;
   }
-  if (!(iss >> std::ws).eof() &&
-      (!(iss >> rate >> std::ws) || rate < 0.0 || !iss.eof())) {
+  if (!iss.eof() && (!(iss >> rate) || rate < 0.0 || !iss.eof())) {
     Logger::info << "Error: cannot read highway rate or it is negative"
                  << std::endl;
     return false;
