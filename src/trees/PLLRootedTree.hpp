@@ -250,8 +250,5 @@ private:
 
   void buildLCACache();
 
-  static corax_rtree_t *
-  buildRandomTree(const std::unordered_set<std::string> &leafLabels);
-
   static bool areIsomorphic(const PLLRootedTree &t1, const PLLRootedTree &t2);
 };

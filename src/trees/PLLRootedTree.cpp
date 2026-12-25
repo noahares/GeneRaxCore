@@ -40,49 +40,30 @@ void corax_rtree_destroy(corax_rtree_t *tree, void (*cb_destroy)(void *)) {
   free(tree);
 }
 
-static void fill_nodes_recursive(corax_unode_t *node, corax_unode_t **array,
+static void fill_nodes_recursive(corax_rnode_t *node, corax_rnode_t **array,
                                  unsigned int array_size,
                                  unsigned int *tip_index,
-                                 unsigned int *inner_index,
-                                 unsigned int level) {
+                                 unsigned int *inner_index) {
   unsigned int index;
-  if (!node->next) {
+  unsigned int tip_count = (array_size + 1) / 2;
+  if (!node->left) {
     /* tip node */
     index = *tip_index;
+    node->node_index = node->clv_index = node->pmatrix_index = index;
+    node->scaler_index = CORAX_SCALE_BUFFER_NONE;
     *tip_index += 1;
   } else {
     /* inner node */
-    corax_unode_t *snode = level ? node->next : node;
-    do {
-      fill_nodes_recursive(snode->back, array, array_size, tip_index,
-                           inner_index, level + 1);
-      snode = snode->next;
-    } while (snode != node);
+    fill_nodes_recursive(node->left, array, array_size, tip_index, inner_index);
+    fill_nodes_recursive(node->right, array, array_size, tip_index,
+                         inner_index);
     index = *inner_index;
+    node->node_index = node->clv_index = node->pmatrix_index = index;
+    node->scaler_index = index - tip_count;
     *inner_index += 1;
   }
   assert(index < array_size);
   array[index] = node;
-}
-
-static unsigned int utree_count_nodes_recursive(corax_unode_t *node,
-                                                unsigned int *tip_count,
-                                                unsigned int *inner_count,
-                                                unsigned int level) {
-  if (!node->next) {
-    *tip_count += 1;
-    return 1;
-  } else {
-    unsigned int count = 0;
-    corax_unode_t *snode = level ? node->next : node;
-    do {
-      count += utree_count_nodes_recursive(snode->back, tip_count, inner_count,
-                                           level + 1);
-      snode = snode->next;
-    } while (snode != node);
-    *inner_count += 1;
-    return count + 1;
-  }
 }
 
 /**
@@ -195,6 +176,53 @@ static corax_rtree_t *buildRtree(const std::string &str, bool isFile) {
   }
 }
 
+static corax_rtree_t *
+buildRandomRtree(const std::unordered_set<std::string> &labels) {
+  // get leaf labels in deterministic order
+  std::vector<std::string> leafLabels(labels.begin(), labels.end());
+  std::sort(leafLabels.begin(), leafLabels.end());
+  assert(leafLabels.size() >= 3);
+  // create nodes
+  corax_rnode_t *root = nullptr;
+  std::vector<corax_rnode_t *> allNodes;
+  for (const auto &label : leafLabels) {
+    if (allNodes.empty()) {
+      root = createNode(label, allNodes);
+      continue;
+    }
+    unsigned int randId = Random::getUInt() % allNodes.size();
+    auto brother = allNodes[randId];
+    auto parent = createNode("", allNodes);
+    auto node = createNode(label, allNodes);
+    auto grandpa = brother->parent;
+    if (grandpa) {
+      PLLRootedTree::setSon(grandpa, parent, grandpa->left == brother);
+    } else {
+      root = parent;
+    }
+    bool isLeft = Random::getBool();
+    PLLRootedTree::setSon(parent, brother, isLeft);
+    PLLRootedTree::setSon(parent, node, !isLeft);
+  }
+  unsigned int tip_count = leafLabels.size();
+  unsigned int node_count = allNodes.size();
+  // create rtree and fill it with the nodes
+  auto rtree = static_cast<corax_rtree_t *>(malloc(sizeof(corax_rtree_t)));
+  rtree->root = root;
+  rtree->nodes = static_cast<corax_rnode_t **>(
+      malloc(sizeof(corax_rnode_t *) * node_count));
+  unsigned int tip_index = 0;
+  unsigned int inner_index = tip_count;
+  fill_nodes_recursive(root, rtree->nodes, node_count, &tip_index,
+                       &inner_index);
+  assert(tip_index == tip_count);
+  assert(inner_index == node_count);
+  rtree->tip_count = tip_count;
+  rtree->inner_count = node_count - tip_count;
+  rtree->edge_count = node_count - 1;
+  return rtree;
+}
+
 PLLRootedTree::PLLRootedTree(const std::string &str, bool isFile)
     : _tree(buildRtree(str, isFile), rtreeDestroy) {
   ensureUniqueLabels();
@@ -202,7 +230,7 @@ PLLRootedTree::PLLRootedTree(const std::string &str, bool isFile)
 }
 
 PLLRootedTree::PLLRootedTree(const std::unordered_set<std::string> &labels)
-    : _tree(buildRandomTree(labels), rtreeDestroy) {
+    : _tree(buildRandomRtree(labels), rtreeDestroy) {
   ensureUniqueLabels();
   setMissingBranchLengths();
 }
@@ -439,45 +467,6 @@ PLLRootedTree::getLabels(bool leavesOnly) const {
       res.insert(node->label);
     }
   }
-  return res;
-}
-
-corax_rtree_t *PLLRootedTree::buildRandomTree(
-    const std::unordered_set<std::string> &leafLabels) {
-  std::set<std::string> leaves;
-  for (auto &leaf : leafLabels) {
-    leaves.insert(leaf);
-  }
-  std::vector<corax_rnode_t *> allNodes;
-  corax_rnode_t *root = nullptr;
-  for (auto &label : leaves) {
-    if (allNodes.size() == 0) {
-      root = createNode(label, allNodes);
-      continue;
-    }
-    auto brother = allNodes[Random::getUInt() % allNodes.size()];
-    auto parent = createNode("", allNodes);
-    auto node = createNode(label, allNodes);
-    auto grandpa = brother->parent;
-    if (grandpa) {
-      setSon(grandpa, parent, grandpa->left == brother);
-    } else {
-      root = parent;
-    }
-    bool randBool = Random::getBool();
-    setSon(parent, brother, randBool);
-    setSon(parent, node, !randBool);
-  }
-  auto res = static_cast<corax_rtree_t *>(calloc(1, sizeof(corax_rtree_t)));
-  res->root = root;
-  res->nodes = static_cast<corax_rnode_t **>(
-      calloc(1, sizeof(corax_rnode_t *) * allNodes.size()));
-  for (unsigned int i = 0; i < allNodes.size(); ++i) {
-    res->nodes[i] = allNodes[i];
-  }
-  res->tip_count = static_cast<unsigned int>(allNodes.size()) / 2 + 1;
-  res->inner_count = static_cast<unsigned int>(allNodes.size()) / 2;
-  res->edge_count = static_cast<unsigned int>(allNodes.size()) - 1;
   return res;
 }
 
