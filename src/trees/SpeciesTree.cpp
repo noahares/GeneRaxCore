@@ -69,8 +69,8 @@ void SpeciesTree::onSpeciesDatesChange() {
 
 void SpeciesTree::onSpeciesTreeChange(
     const std::unordered_set<corax_rnode_t *> *nodesToInvalidate) {
-  _datedTree.rescaleBranchLengths();                   // update branch lengths
-  _speciesTree.onSpeciesTreeChange(nodesToInvalidate); // update labels and lcas
+  _datedTree.rescaleBranchLengths();  // update branch lengths
+  _speciesTree.onSpeciesTreeChange(); // update labels and lcas
   for (auto listener : _listeners) {
     listener->onSpeciesTreeChange(nodesToInvalidate);
   }

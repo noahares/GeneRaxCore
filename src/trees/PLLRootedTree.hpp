@@ -137,10 +137,9 @@ public:
   void setLabel(unsigned int nodeIndex, const std::string &label);
 
   /**
-   *  Update labels of the invalidated internal nodes
+   *  Set inner node labels determined by leaf labels and tree topology
    */
-  void ensureUniqueLabels(
-      const std::unordered_set<corax_rnode_t *> *nodesToInvalidate);
+  void ensureUniqueLabels();
 
   /**
    *  Fixed clades
@@ -184,8 +183,7 @@ public:
    *  Should be called every time after changing the tree.
    *  Update internal node labels and _lcaCache if it already exists
    */
-  void onSpeciesTreeChange(
-      const std::unordered_set<corax_rnode_t *> *nodesToInvalidate);
+  void onSpeciesTreeChange();
 
   /**
    *  The following functions depend on _lcaCache and build it if

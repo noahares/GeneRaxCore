@@ -296,7 +296,7 @@ void PLLRootedTree::initLabels(bool keepInnerLabels) {
       _speciesToFixedCladeLabel[node->node_index] = label;
     }
   }
-  ensureUniqueLabels(nullptr);
+  ensureUniqueLabels();
   _speciesToFixedCladeLabel.clear();
 }
 
@@ -326,24 +326,12 @@ void PLLRootedTree::setLabel(unsigned int nodeIndex, const std::string &label) {
   setNodeLabel(getNode(nodeIndex), label);
 }
 
-void PLLRootedTree::ensureUniqueLabels(
-    const std::unordered_set<corax_rnode_t *> *nodesToInvalidate) {
-  // the nodes affected by changes in the tree topology
-  std::unordered_set<corax_rnode_t *> invalidatedNodes;
-  if (nodesToInvalidate) {
-    assert(nodesToInvalidate->size());
-    for (auto node : *nodesToInvalidate) {
-      while (node) {
-        invalidatedNodes.insert(node);
-        node = node->parent;
-      }
-    }
-  }
+void PLLRootedTree::ensureUniqueLabels() {
   // init seenLabels with fixed clade labels
   auto seenLabels = getFixedCladeLabels();
   // the leftmost leaf label for each node
   std::vector<std::string> anyLeafLabel(getNodeNumber());
-  // traverse the tree and rename inner nodes if needed
+  // traverse the tree and rename non-fixed inner nodes
   for (auto node : getPostOrderNodes()) {
     // set the leftmost leaf label
     if (!node->left) {
@@ -351,28 +339,23 @@ void PLLRootedTree::ensureUniqueLabels(
     } else {
       anyLeafLabel[node->node_index] = anyLeafLabel[node->left->node_index];
     }
-    // check the node and the node label
+    // check the node and rename it if needed
     if (!isFixedClade(node)) {
       auto label = (node->label) ? std::string(node->label) : "";
-      bool isInvalid = !nodesToInvalidate;
-      isInvalid |= (invalidatedNodes.find(node) != invalidatedNodes.end());
-      isInvalid |= (seenLabels.find(label) != seenLabels.end());
-      if (isInvalid) {
-        // we need to assign a new label
-        unsigned int index = 0; // against collisions with a similar label
-        std::string prefix = "Node_";
-        prefix += anyLeafLabel[node->left->node_index];
-        prefix += "_";
-        prefix += anyLeafLabel[node->right->node_index];
-        do {
-          label = prefix + "_" + std::to_string(index);
-          index++;
-        } while (seenLabels.find(label) != seenLabels.end());
-        setNodeLabel(node, label);
+      // try to assign a new label
+      std::string newLabel;
+      std::string prefix = "Node_";
+      prefix += anyLeafLabel[node->left->node_index];
+      prefix += "_";
+      prefix += anyLeafLabel[node->right->node_index];
+      unsigned int index = 0; // against collisions with a similar label
+      do {
+        newLabel = prefix + "_" + std::to_string(index);
+        index++;
+      } while (!seenLabels.insert(newLabel).second);
+      if (newLabel != label) {
+        setNodeLabel(node, newLabel);
       }
-      // add the current node label to seenLabels
-      assert(!label.empty());
-      seenLabels.insert(label);
     }
   }
 }
@@ -383,7 +366,7 @@ void PLLRootedTree::setFixedClades(
          speciesToFixedCladeLabel.size() == getNodeNumber());
   _speciesToFixedCladeLabel = speciesToFixedCladeLabel;
   // keep user-provided labels only for the fixed clades
-  ensureUniqueLabels(nullptr);
+  ensureUniqueLabels();
 }
 
 std::unordered_set<std::string> PLLRootedTree::getFixedCladeLabels() const {
@@ -509,10 +492,9 @@ std::vector<corax_rnode_t *> PLLRootedTree::getPostOrderNodes() const {
   return nodes;
 }
 
-void PLLRootedTree::onSpeciesTreeChange(
-    const std::unordered_set<corax_rnode_t *> *nodesToInvalidate) {
-  ensureUniqueLabels(nodesToInvalidate); // update inner node labels
-  if (_lcaCache) { // update LCA cache if it already exists
+void PLLRootedTree::onSpeciesTreeChange() {
+  ensureUniqueLabels(); // update inner node labels
+  if (_lcaCache) {      // update LCA cache if it already exists
     buildLCACache();
   }
 }
