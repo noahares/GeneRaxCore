@@ -8,15 +8,18 @@
 
 typedef unsigned long long corax_state_t;
 
+bool isStrNumeric(const std::string &str);
+bool isStrSpecial(const std::string &str);
+
 char *corax_rtree_export_newick(const corax_rnode_t *root,
                                 char *(*cb_serialize)(const corax_rnode_t *));
 
 struct PLLSequence {
-  PLLSequence(char *label_, char *seq_, unsigned int len_)
-      : label(label_), seq(seq_), len(len_) {}
   char *label;
   char *seq;
   unsigned int len;
+  PLLSequence(char *label, char *seq, unsigned int len)
+      : label(label), seq(seq), len(len) {}
   ~PLLSequence() {
     free(label);
     free(seq);
@@ -57,7 +60,7 @@ public:
                                       const std::string &modelStrOrFilename,
                                       std::unordered_set<std::string> &leaves);
 
-  static bool areLabelsValid(std::unordered_set<std::string> &leaves);
+  static bool areLabelsValid(const std::unordered_set<std::string> &labels);
 
   static void saveUtree(const corax_unode_t *root, const std::string &fileName,
                         bool append = false);

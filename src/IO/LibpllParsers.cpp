@@ -10,6 +10,23 @@
 #include "RootedNewickParser.hpp"
 #include <corax/corax.h>
 
+bool isStrNumeric(const std::string &str) {
+  double val = 0.0;
+  std::istringstream iss(str);
+  return (iss >> std::noskipws >> val) && iss.eof();
+}
+
+bool isStrSpecial(const std::string &str) {
+  static const std::set<unsigned char> specialChars{'\"', '\'', '(', ')', ',',
+                                                    ':',  ';',  '[', ']'};
+  for (unsigned char c : str) {
+    if (c < 33 || c > 126 || specialChars.find(c) != specialChars.end()) {
+      return true;
+    }
+  }
+  return str.empty();
+}
+
 char *corax_rtree_export_newick(const corax_rnode_t *root,
                                 char *(*cb_serialize)(const corax_rnode_t *)) {
   char *newick;
@@ -424,22 +441,12 @@ double LibpllParsers::getMSAEntropy(const std::string &alignmentFilename,
   return double(nonGaps) / double(sequences.size());
 }
 
-bool LibpllParsers::areLabelsValid(std::unordered_set<std::string> &leaves) {
-  std::array<bool, 256> forbiddenCharacter{}; // all set to false
-  forbiddenCharacter[';'] = true;
-  forbiddenCharacter[')'] = true;
-  forbiddenCharacter['('] = true;
-  forbiddenCharacter['['] = true;
-  forbiddenCharacter[']'] = true;
-  forbiddenCharacter[','] = true;
-  forbiddenCharacter[':'] = true;
-  forbiddenCharacter[';'] = true;
-  for (auto &label : leaves) {
-    for (auto c : label) {
-      if (forbiddenCharacter[c]) {
-        std::cerr << "invalid label: " << label << std::endl;
-        return false;
-      }
+bool LibpllParsers::areLabelsValid(
+    const std::unordered_set<std::string> &labels) {
+  for (const auto &label : labels) {
+    if (isStrSpecial(label)) {
+      std::cerr << "Invalid label " << label << std::endl;
+      return false;
     }
   }
   return true;

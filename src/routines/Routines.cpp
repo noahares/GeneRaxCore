@@ -110,7 +110,6 @@ void Routines::optimizeRates(bool userDTLRates,
   auto start = Logger::getElapsedSec();
   PerCoreGeneTrees geneTrees(families);
   PLLRootedTree speciesTree(speciesTreeFile);
-  speciesTree.ensureUniqueLabels();
   PerCoreEvaluations evaluations;
   buildEvaluations(geneTrees, speciesTree, recModelInfo, evaluations);
   if (perSpeciesRates) {

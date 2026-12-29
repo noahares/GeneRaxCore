@@ -479,15 +479,16 @@ void ICCalculator::computeScores(PLLRootedTree &tree, const Families &families,
                           tempOutputSupportTriplets);
   ParallelContext::barrier();
   idToSupport.resize(tree.getNodeNumber());
-  PLLRootedTree treeWithSupport(tempOutputEQPIC, true);
+  PLLRootedTree treeWithSupport(tempOutputEQPIC, true, true);
   Logger::timed << "Tree with support:" << std::endl;
   Logger::info << treeWithSupport.getNewickString() << std::endl;
-  PLLRootedTree treeWithSupport2(tempOutputQPIC, true);
+  PLLRootedTree treeWithSupport2(tempOutputQPIC, true, true);
   Logger::timed << "Tree with support (qpic):" << std::endl;
   Logger::info << treeWithSupport2.getNewickString() << std::endl;
   auto mapping = treeWithSupport.getNodeIndexMapping(tree);
-  for (auto supportedNode : treeWithSupport.getInnerNodes()) {
-    auto nodeIndex = mapping[supportedNode->node_index];
-    idToSupport[nodeIndex] = atof(supportedNode->label);
+  for (auto node : treeWithSupport.getInnerNodes()) {
+    auto nodeIndex = mapping[node->node_index];
+    auto nodeSupport = (node->label) ? atof(node->label) : 0.0;
+    idToSupport[nodeIndex] = nodeSupport;
   }
 }

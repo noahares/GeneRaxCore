@@ -4,9 +4,8 @@
 #include <cassert>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <functional>
-#include <iostream>
-#include <sstream>
 
 #include "PLLUnrootedTree.hpp"
 #include <IO/LibpllParsers.hpp>
@@ -223,27 +222,23 @@ buildRandomRtree(const std::unordered_set<std::string> &labels) {
   return rtree;
 }
 
-PLLRootedTree::PLLRootedTree(const std::string &str, bool isFile)
+PLLRootedTree::PLLRootedTree(const std::string &str, bool isFile,
+                             bool keepInnerLabels)
     : _tree(buildRtree(str, isFile), rtreeDestroy) {
-  ensureUniqueLabels();
+  initLabels(keepInnerLabels);
   setMissingBranchLengths();
 }
 
 PLLRootedTree::PLLRootedTree(const std::unordered_set<std::string> &labels)
     : _tree(buildRandomRtree(labels), rtreeDestroy) {
-  ensureUniqueLabels();
+  initLabels();
   setMissingBranchLengths();
 }
 
 std::unique_ptr<PLLRootedTree>
 PLLRootedTree::buildFromStrOrFile(const std::string &strOrFile) {
-  std::unique_ptr<PLLRootedTree> res;
-  try {
-    res = std::make_unique<PLLRootedTree>(strOrFile, true);
-  } catch (...) {
-    res = std::make_unique<PLLRootedTree>(strOrFile, false);
-  }
-  return res;
+  bool isFile = !std::ifstream(strOrFile).fail();
+  return std::make_unique<PLLRootedTree>(strOrFile, isFile);
 }
 
 std::string
@@ -274,6 +269,37 @@ std::string PLLRootedTree::getNewickString() const {
   return newick;
 }
 
+void PLLRootedTree::initLabels(bool keepInnerLabels) {
+  std::unordered_set<std::string> seenLabels;
+  // leaf labels: check uniqueness and content
+  for (auto node : getLeaves()) {
+    auto label = (node->label) ? std::string(node->label) : "";
+    if (isStrSpecial(label) || !seenLabels.insert(label).second) {
+      throw LibpllException("Invalid or duplicate label ", label);
+    }
+  }
+  // inner labels: keep non-numeric if all of them are good
+  if (keepInnerLabels) {
+    return;
+  }
+  assert(!hasFixedClades());
+  _speciesToFixedCladeLabel.resize(getNodeNumber());
+  for (auto node : getInnerNodes()) {
+    auto label = (node->label) ? std::string(node->label) : "";
+    if (!label.empty() && !isStrNumeric(label)) {
+      if (isStrSpecial(label) || !seenLabels.insert(label).second) {
+        // an invalid or duplicate label, rename all nodes
+        _speciesToFixedCladeLabel.clear();
+        break;
+      }
+      // temporarily fix the node to keep its label
+      _speciesToFixedCladeLabel[node->node_index] = label;
+    }
+  }
+  ensureUniqueLabels(nullptr);
+  _speciesToFixedCladeLabel.clear();
+}
+
 void PLLRootedTree::setMissingBranchLengths(double stdBL) {
   if (stdBL < 0.0) {
     return;
@@ -300,13 +326,6 @@ void PLLRootedTree::setLabel(unsigned int nodeIndex, const std::string &label) {
   setNodeLabel(getNode(nodeIndex), label);
 }
 
-static bool isFloat(const std::string &str) {
-  std::istringstream iss(str);
-  float f = 0.0;
-  iss >> std::noskipws >> f;
-  return iss.eof() && !iss.fail();
-}
-
 void PLLRootedTree::ensureUniqueLabels(
     const std::unordered_set<corax_rnode_t *> *nodesToInvalidate) {
   // the nodes affected by changes in the tree topology
@@ -320,39 +339,41 @@ void PLLRootedTree::ensureUniqueLabels(
       }
     }
   }
-  // add fixed clade labels and the empty label to seenLabels
+  // init seenLabels with fixed clade labels
   auto seenLabels = getFixedCladeLabels();
-  seenLabels.insert("");
   // the leftmost leaf label for each node
   std::vector<std::string> anyLeafLabel(getNodeNumber());
   // traverse the tree and rename inner nodes if needed
   for (auto node : getPostOrderNodes()) {
+    // set the leftmost leaf label
     if (!node->left) {
       anyLeafLabel[node->node_index] = std::string(node->label);
-      continue;
+    } else {
+      anyLeafLabel[node->node_index] = anyLeafLabel[node->left->node_index];
     }
-    anyLeafLabel[node->node_index] = anyLeafLabel[node->left->node_index];
     // check the node and the node label
-    auto label = (node->label) ? std::string(node->label) : "";
-    bool isInvalid = (invalidatedNodes.end() != invalidatedNodes.find(node));
-    isInvalid |= (seenLabels.end() != seenLabels.find(label));
-    isInvalid |= isFloat(label);
-    isInvalid &= !isFixedClade(node);
-    if (isInvalid) {
-      // we need to assign a new label
-      unsigned int index = 0; // against collisions with a similar user label
-      std::string prefix = "Node_";
-      prefix += anyLeafLabel[node->left->node_index];
-      prefix += "_";
-      prefix += anyLeafLabel[node->right->node_index];
-      do {
-        label = prefix + "_" + std::to_string(index);
-        index++;
-      } while (seenLabels.end() != seenLabels.find(label));
-      setNodeLabel(node, label);
+    if (!isFixedClade(node)) {
+      auto label = (node->label) ? std::string(node->label) : "";
+      bool isInvalid = !nodesToInvalidate;
+      isInvalid |= (invalidatedNodes.find(node) != invalidatedNodes.end());
+      isInvalid |= (seenLabels.find(label) != seenLabels.end());
+      if (isInvalid) {
+        // we need to assign a new label
+        unsigned int index = 0; // against collisions with a similar label
+        std::string prefix = "Node_";
+        prefix += anyLeafLabel[node->left->node_index];
+        prefix += "_";
+        prefix += anyLeafLabel[node->right->node_index];
+        do {
+          label = prefix + "_" + std::to_string(index);
+          index++;
+        } while (seenLabels.find(label) != seenLabels.end());
+        setNodeLabel(node, label);
+      }
+      // add the current node label to seenLabels
+      assert(!label.empty());
+      seenLabels.insert(label);
     }
-    // add the current node label to seenLabels
-    seenLabels.insert(label);
   }
 }
 
@@ -362,11 +383,7 @@ void PLLRootedTree::setFixedClades(
          speciesToFixedCladeLabel.size() == getNodeNumber());
   _speciesToFixedCladeLabel = speciesToFixedCladeLabel;
   // keep user-provided labels only for the fixed clades
-  std::unordered_set<corax_rnode_t *> nodesToInvalidate;
-  for (auto leaf : getLeaves()) {
-    nodesToInvalidate.insert(leaf);
-  }
-  ensureUniqueLabels(&nodesToInvalidate);
+  ensureUniqueLabels(nullptr);
 }
 
 std::unordered_set<std::string> PLLRootedTree::getFixedCladeLabels() const {
@@ -399,7 +416,6 @@ bool PLLRootedTree::isFixedClade(corax_rnode_t *node) const {
 void PLLRootedTree::labelRootedTree(const std::string &unlabelledNewickFile,
                                     const std::string &labelledNewickFile) {
   PLLRootedTree tree(unlabelledNewickFile);
-  tree.ensureUniqueLabels();
   tree.save(labelledNewickFile);
 }
 
@@ -653,8 +669,10 @@ static corax_unode_t *rtree_unroot(corax_rnode_t *root, corax_unode_t *back) {
   uroot->next = (corax_unode_t *)calloc(1, sizeof(corax_unode_t));
   uroot->next->next = (corax_unode_t *)calloc(1, sizeof(corax_unode_t));
   uroot->next->next->next = uroot;
+  uroot->next->label = uroot->label;
   uroot->next->length = root->left->length;
   uroot->next->back = rtree_unroot(root->left, uroot->next);
+  uroot->next->next->label = uroot->label;
   uroot->next->next->length = root->right->length;
   uroot->next->next->back = rtree_unroot(root->right, uroot->next->next);
   return uroot;
@@ -781,7 +799,7 @@ PLLRootedTree::buildConsensusTree(const std::vector<std::string> &strOrFiles,
   // this is the unrooted consensus newick with the outgroup
   auto consensusStr =
       PLLUnrootedTree::buildConsensusTree(outgroupTrees, threshold);
-  PLLUnrootedTree consensus(consensusStr, false);
+  PLLUnrootedTree consensus(consensusStr, false, true);
   // convert it to rooted consensus string
   auto rootedStr = PLLRootedTree::getRootedNewickFromOutgroup(
       consensus.findLeaf(OUTGROUP_LABEL));

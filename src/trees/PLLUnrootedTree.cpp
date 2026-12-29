@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <fstream>
 #include <functional>
 #include <sstream>
 #include <stack>
@@ -54,8 +55,10 @@ buildRandomUtree(const std::vector<const char *> &leafLabels) {
   return utree;
 }
 
-PLLUnrootedTree::PLLUnrootedTree(const std::string &str, bool isFile)
+PLLUnrootedTree::PLLUnrootedTree(const std::string &str, bool isFile,
+                                 bool keepInnerLabels)
     : _tree(buildUtree(str, isFile), utreeDestroy) {
+  initLabels(keepInnerLabels);
   setMissingBranchLengths();
 }
 
@@ -63,23 +66,20 @@ PLLUnrootedTree::PLLUnrootedTree(PLLRootedTree &rootedTree)
     : _tree(corax_rtree_unroot(rootedTree.getRawPtr()), utreeDestroy) {
   corax_unode_t *root = _tree->nodes[_tree->tip_count + _tree->inner_count - 1];
   corax_utree_reset_template_indices(root, _tree->tip_count);
+  initLabels();
   setMissingBranchLengths();
 }
 
 PLLUnrootedTree::PLLUnrootedTree(const std::vector<const char *> &labels)
     : _tree(buildRandomUtree(labels), utreeDestroy) {
+  initLabels();
   setMissingBranchLengths();
 }
 
 std::unique_ptr<PLLUnrootedTree>
 PLLUnrootedTree::buildFromStrOrFile(const std::string &strOrFile) {
-  std::unique_ptr<PLLUnrootedTree> res;
-  try {
-    res = std::make_unique<PLLUnrootedTree>(strOrFile, true);
-  } catch (...) {
-    res = std::make_unique<PLLUnrootedTree>(strOrFile, false);
-  }
-  return res;
+  bool isFile = !std::ifstream(strOrFile).fail();
+  return std::make_unique<PLLUnrootedTree>(strOrFile, isFile);
 }
 
 std::unique_ptr<PLLUnrootedTree>
@@ -119,6 +119,11 @@ static char *consensus_serialize(const corax_unode_t *node) {
 static void setNodeLabel(corax_unode_t *node, const std::string &label) {
   free(node->label);
   node->label = xstrdup(label.c_str());
+  auto temp = node;
+  do { // for all components of a node
+    temp->label = node->label;
+    temp = temp->next;
+  } while (temp && temp != node);
 }
 
 void PLLUnrootedTree::setLabel(unsigned int nodeIndex,
@@ -161,6 +166,29 @@ std::string PLLUnrootedTree::buildConsensusTree(
 
 void PLLUnrootedTree::save(const std::string &fileName, bool append) const {
   LibpllParsers::saveUtree(_tree->nodes[0], fileName, append);
+}
+
+void PLLUnrootedTree::initLabels(bool keepInnerLabels) {
+  std::unordered_set<std::string> seenLabels;
+  // leaf labels: check uniqueness and content
+  for (auto node : getLeaves()) {
+    auto label = (node->label) ? std::string(node->label) : "";
+    if (isStrSpecial(label) || !seenLabels.insert(label).second) {
+      throw LibpllException("Invalid or duplicate label ", label);
+    }
+  }
+  // inner labels: no need for them in an unrooted tree
+  if (keepInnerLabels) {
+    return;
+  }
+  for (auto node : getInnerNodes()) {
+    free(node->label);
+    auto temp = node;
+    do { // for all components of a node
+      temp->label = nullptr;
+      temp = temp->next;
+    } while (temp && temp != node);
+  }
 }
 
 void PLLUnrootedTree::setMissingBranchLengths(double stdBL) {
@@ -855,35 +883,4 @@ corax_unode_t *PLLUnrootedTree::findLeaf(const std::string &label) {
     }
   }
   return nullptr;
-}
-
-void PLLUnrootedTree::ensureUniqueLabels() {
-  auto labels = getLabels();
-  unsigned int i = 0;
-  std::string prefix("s");
-  for (auto node : getPostOrderNodes()) {
-    if (node->next) {
-      std::string newLabel;
-      if (node->label) {
-        newLabel = std::string(node->label);
-      }
-      while (labels.find(newLabel) != labels.end() || newLabel.size() == 0) {
-        newLabel = prefix + std::to_string(i++);
-      }
-      setNodeLabel(node, newLabel);
-      labels.insert(newLabel);
-    }
-  }
-}
-
-bool PLLUnrootedTree::hasUniqueLeafLabels() const {
-  std::unordered_set<std::string> labels;
-  for (auto node : getLeaves()) {
-    std::string label(node->label);
-    if (labels.end() != labels.find(label)) {
-      return false;
-    }
-    labels.insert(label);
-  }
-  return true;
 }

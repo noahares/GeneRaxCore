@@ -45,7 +45,8 @@ public:
    * Construct from a string that is either a path
    * to a newick file or a newick string
    */
-  PLLRootedTree(const std::string &str, bool isFile = true);
+  PLLRootedTree(const std::string &str, bool isFile = true,
+                bool keepInnerLabels = false);
 
   /**
    *  Construct a random tree from a set of taxa labels
@@ -136,10 +137,10 @@ public:
   void setLabel(unsigned int nodeIndex, const std::string &label);
 
   /**
-   *  Rename internal nodes having invalidated, missing or duplicated names
+   *  Update labels of the invalidated internal nodes
    */
   void ensureUniqueLabels(
-      const std::unordered_set<corax_rnode_t *> *nodesToInvalidate = nullptr);
+      const std::unordered_set<corax_rnode_t *> *nodesToInvalidate);
 
   /**
    *  Fixed clades
@@ -247,6 +248,8 @@ private:
   std::unique_ptr<LCACache> _lcaCache;
 
   std::vector<std::string> _speciesToFixedCladeLabel;
+
+  void initLabels(bool keepInnerLabels = false);
 
   void buildLCACache();
 

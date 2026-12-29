@@ -25,7 +25,8 @@ public:
    *  Construct a tree from either a path to a newick file
    *  or a newick string
    */
-  PLLUnrootedTree(const std::string &str, bool isFile = true);
+  PLLUnrootedTree(const std::string &str, bool isFile = true,
+                  bool keepInnerLabels = false);
 
   /**
    *  Construct an unrooted tree from a rooted tree (we simply
@@ -233,13 +234,6 @@ public:
 
   bool isBinary() const;
 
-  void ensureUniqueLabels();
-
-  /**
-   * Return true if each leaf label is unique in this tree
-   */
-  bool hasUniqueLeafLabels() const;
-
   /**
    *  Return the leaf node that has the label label,
    *  or null pointer if such leaf does not exist
@@ -255,6 +249,8 @@ public:
 
 private:
   std::unique_ptr<corax_utree_t, void (*)(corax_utree_t *)> _tree;
+
+  void initLabels(bool keepInnerLabels = false);
 
   static bool areIsomorphic(const PLLUnrootedTree &t1,
                             const PLLUnrootedTree &t2);

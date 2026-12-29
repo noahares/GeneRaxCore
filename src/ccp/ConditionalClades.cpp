@@ -7,6 +7,7 @@
 #include <numeric>
 #include <sstream>
 
+#include <IO/LibpllException.hpp>
 #include <IO/Logger.hpp>
 #include <trees/PLLRootedTree.hpp>
 #include <trees/PLLUnrootedTree.hpp>
@@ -115,29 +116,30 @@ static bool readTrees(const std::string &inputFile,
 
   unsigned int llIndex = 0;
   for (auto line : lines) {
-    TreeWraper wraper(line, rooted);
-    if (!wraper.tree->hasUniqueLeafLabels()) {
-      Logger::error << "Error, the trees in " << inputFile
-                    << " have duplicated leaf labels" << std::endl;
+    try {
+      TreeWraper wraper(line, rooted);
+      if (useLikelihoods) {
+        wraper.ll = likelihoods[llIndex++];
+      }
+      auto it = weightedTrees.find(wraper);
+      if (it == weightedTrees.end()) {
+        weightedTrees.insert({wraper, 1});
+      } else {
+        if (useLikelihoods) {
+          if (wraper.ll > it->first.ll) {
+            weightedTrees.erase(it);
+            weightedTrees.insert({wraper, 1});
+          }
+        } else {
+          it->second++;
+        }
+      }
+      inputTrees++;
+    } catch (const LibpllException &e) {
+      Logger::error << "Error in gene tree file " << inputFile << ": "
+                    << e.what() << std::endl;
       return false;
     }
-    if (useLikelihoods) {
-      wraper.ll = likelihoods[llIndex++];
-    };
-    auto it = weightedTrees.find(wraper);
-    if (it == weightedTrees.end()) {
-      weightedTrees.insert({wraper, 1});
-    } else {
-      if (useLikelihoods) {
-        if (wraper.ll > it->first.ll) {
-          weightedTrees.erase(it);
-          weightedTrees.insert({wraper, 1});
-        }
-      } else {
-        it->second++;
-      }
-    }
-    inputTrees++;
   }
   uniqueInputTrees = weightedTrees.size();
   return true;
